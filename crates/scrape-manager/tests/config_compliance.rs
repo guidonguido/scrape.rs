@@ -658,6 +658,42 @@ fn glob_matches_raw_components_in_directory_order() {
 }
 
 #[test]
+fn glob_character_classes_and_missing_directories() {
+    let dir = tempfile::tempdir().unwrap();
+    for name in ["-", "]", "a", "z", "zz"] {
+        std::fs::write(dir.path().join(name), "").unwrap();
+    }
+    let expand = |pattern: &str| expand_single_dir_glob(dir.path().join(pattern).to_str().unwrap());
+    let check = |pattern, names: &[&str]| {
+        let expected: Vec<_> = names
+            .iter()
+            .map(|n| dir.path().join(n).display().to_string())
+            .collect();
+        assert_eq!(expand(pattern).unwrap(), expected, "{pattern}");
+    };
+
+    check("[z-a]", &[]);
+    check("[^z-a]", &["-", "]", "a", "z"]);
+    for pattern in ["[]", "[a-]"] {
+        assert_eq!(
+            expand(pattern).unwrap_err(),
+            "syntax error in pattern",
+            "{pattern}"
+        );
+    }
+    #[cfg(unix)]
+    {
+        check(r"[\]]", &["]"]);
+        check(r"[\-]", &["-"]);
+        assert_eq!(expand(r"trailing\").unwrap_err(), "syntax error in pattern");
+    }
+
+    std::fs::create_dir(dir.path().join("rack1")).unwrap();
+    check("missing/*.json", &[]);
+    check("rack?/missing/*.json", &[]);
+}
+
+#[test]
 fn test_prometheus_generate_checksum() {
     let tmp = std::env::temp_dir().join(format!(
         "prom_scrape_rs_checksum_test_{}",
