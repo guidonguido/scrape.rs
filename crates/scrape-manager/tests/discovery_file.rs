@@ -31,7 +31,7 @@ fn discovery(dir: &Path, patterns: &[&str]) -> FileDiscovery {
 }
 
 fn refresh_ok(sd: &mut FileDiscovery) -> Vec<TargetGroup> {
-    let result = sd.refresh();
+    let result = sd.refresh_sync();
     assert!(result.errors.is_empty(), "{:?}", result.errors);
     result.groups
 }
@@ -92,7 +92,7 @@ fn yaml_refresh_parses_only_the_first_document() {
 
     // A bad first document is still an error; don't fall through to the second one.
     fs::write(&path, "- target: [typo]\n---\n- targets: [second]\n").unwrap();
-    let result = sd.refresh();
+    let result = sd.refresh_sync();
     assert!(result.groups.is_empty());
     assert!(matches!(
         result.errors.as_slice(),
@@ -185,7 +185,7 @@ fn bad_inventories_are_atomic_and_do_not_block_other_files() {
         fs::write(&healthy, "- targets: [live]").unwrap();
         for input in invalid {
             fs::write(&path, input).unwrap();
-            let result = sd.refresh();
+            let result = sd.refresh_sync();
             assert_eq!(
                 result.groups,
                 [group(&healthy, 0, &["live"])],
@@ -238,7 +238,7 @@ fn file_patterns_match_go_filepath_glob() {
         );
     }
 
-    let result = discovery(dir.path(), &["rack1/node-[.json"]).refresh();
+    let result = discovery(dir.path(), &["rack1/node-[.json"]).refresh_sync();
     assert!(matches!(
         result.errors.as_slice(),
         [(_, DiscoveryError::InvalidConfig(_))]
@@ -265,7 +265,7 @@ fn a_matched_path_with_a_read_error_is_not_a_deleted_file() {
     // Deterministic even as root, unlike chmod 000: the name still matches but read fails.
     fs::remove_file(&path).unwrap();
     fs::create_dir(&path).unwrap();
-    let result = sd.refresh();
+    let result = sd.refresh_sync();
     assert!(result.groups.is_empty());
     assert!(matches!(
         result.errors.as_slice(),
@@ -287,7 +287,7 @@ fn dangling_literal_symlink_still_matches() {
     let mut sd = discovery(dir.path(), &["targets.json"]);
     assert_eq!(refresh_ok(&mut sd), [group(&link, 0, &["a"])]);
     fs::remove_file(&data).unwrap();
-    let result = sd.refresh();
+    let result = sd.refresh_sync();
     assert!(result.groups.is_empty());
     assert!(matches!(
         result.errors.as_slice(),
