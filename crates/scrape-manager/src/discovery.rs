@@ -59,7 +59,7 @@ pub enum DiscoveryError {
     Json(#[from] serde_json::Error),
     /// YAML inventory decoding error.
     #[error("YAML decode error: {0}")]
-    Yaml(#[from] serde_yaml::Error),
+    Yaml(String),
 }
 
 impl From<reqwest::Error> for DiscoveryError {
