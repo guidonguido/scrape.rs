@@ -16,13 +16,63 @@
 use std::collections::BTreeMap;
 use std::fs;
 
-use serde::Deserialize;
+use regex::Regex;
+use serde::{Deserialize, Serialize};
 
-use super::{DiscoveryError, FileSdConfig, TargetGroup};
+use super::{DiscoveryError, TargetGroup, default_refresh_5m};
 use crate::config::expand_single_dir_glob;
+use crate::http_config::{Duration, join_dir};
 
 /// Group label containing the matched inventory path, even if the inventory supplied that label.
 pub const FILEPATH_LABEL: &str = "__meta_filepath";
+
+/// File-based service discovery configuration (`discovery/file.SDConfig`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct FileSdConfig {
+    /// List of file path globs ending in `.json`, `.yml`, or `.yaml`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<String>,
+    /// Refresh interval (defaults to `5m`).
+    #[serde(default = "default_refresh_5m")]
+    pub refresh_interval: Duration,
+}
+
+impl Default for FileSdConfig {
+    fn default() -> Self {
+        Self {
+            files: Vec::new(),
+            refresh_interval: default_refresh_5m(),
+        }
+    }
+}
+
+impl FileSdConfig {
+    /// Validates the file SD configuration (`file.SDConfig.UnmarshalYAML`).
+    pub fn validate(&self) -> Result<(), DiscoveryError> {
+        if self.files.is_empty() {
+            return Err(DiscoveryError::InvalidConfig(
+                "file service discovery config must contain at least one path name".to_owned(),
+            ));
+        }
+        let pat = Regex::new(r"^[^*]*(\*[^/]*)?\.(json|yml|yaml|JSON|YML|YAML)$").unwrap();
+        for name in &self.files {
+            if !pat.is_match(name) {
+                return Err(DiscoveryError::InvalidConfig(format!(
+                    "path name {name:?} is not valid for file discovery"
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    /// Joins relative file paths with `dir`.
+    pub fn set_directory(&mut self, dir: &str) {
+        for f in &mut self.files {
+            *f = join_dir(dir, f);
+        }
+    }
+}
 
 /// Updates and per-path failures from a single [`FileDiscovery::refresh_sync`].
 ///
@@ -49,7 +99,7 @@ pub struct FileDiscovery {
 impl FileDiscovery {
     /// Creates a discoverer after validating the configuration.
     pub fn new(config: FileSdConfig) -> Result<Self, DiscoveryError> {
-        config.validate().map_err(DiscoveryError::InvalidConfig)?;
+        config.validate()?;
         Ok(Self {
             config,
             last_refresh: BTreeMap::new(),
