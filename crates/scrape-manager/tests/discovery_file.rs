@@ -213,6 +213,35 @@ fn bad_inventories_are_atomic_and_do_not_block_other_files() {
     }
 }
 
+#[test]
+fn deleting_a_never_valid_file_emits_no_removals() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("bad.json");
+    fs::write(&path, "[").unwrap();
+
+    let mut sd = discovery(dir.path(), &["*.json"]);
+    let first = sd.refresh_sync();
+    assert!(first.groups.is_empty());
+    assert!(matches!(first.errors.as_slice(),
+        [(name, DiscoveryError::Json(_))] if Path::new(name) == path));
+
+    fs::remove_file(&path).unwrap();
+    assert!(refresh_ok(&mut sd).is_empty());
+}
+
+#[test]
+fn invalid_glob_does_not_block_a_healthy_pattern() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("healthy.yml");
+    fs::write(&path, "- targets: [live]").unwrap();
+
+    let mut sd = discovery(dir.path(), &["[bad.json", "healthy*.yml"]);
+    let result = sd.refresh_sync();
+    assert_eq!(result.groups, [group(&path, 0, &["live"])]);
+    assert!(matches!(result.errors.as_slice(),
+        [(pattern, DiscoveryError::InvalidConfig(_))] if pattern == &sd.config().files[0]));
+}
+
 /// The glob pattern matching in `file_sd_configs` is intended to be compatible with Go's `filepath.Glob`
 /// used by Go Prometheus. The Rust implementation must match the behavior of Go's globbing.
 #[test]
