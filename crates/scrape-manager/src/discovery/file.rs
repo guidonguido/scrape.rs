@@ -116,7 +116,8 @@ fn read_file(path: &str) -> Result<Vec<TargetGroup>, DiscoveryError> {
         serde_json::from_slice(&content)?
     } else {
         match serde_yaml::Deserializer::from_slice(&content).next() {
-            Some(doc) => Option::<Vec<TargetGroup>>::deserialize(doc)?,
+            Some(doc) => Option::<Vec<TargetGroup>>::deserialize(doc)
+                .map_err(|e| DiscoveryError::Yaml(e.to_string()))?,
             None => None,
         }
     };
