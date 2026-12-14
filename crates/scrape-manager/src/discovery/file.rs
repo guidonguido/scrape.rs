@@ -24,7 +24,7 @@ use crate::config::expand_single_dir_glob;
 /// Group label containing the matched inventory path, even if the inventory supplied that label.
 pub const FILEPATH_LABEL: &str = "__meta_filepath";
 
-/// Updates and per-path failures from a single [`FileDiscovery::refresh`].
+/// Updates and per-path failures from a single [`FileDiscovery::refresh_sync`].
 ///
 /// Apply the group updates even when some paths report errors. A read or decode error
 /// for one file is not an instruction to remove its targets.
@@ -67,7 +67,7 @@ impl FileDiscovery {
     /// If a file has fewer groups or no longer matches, a source-only group clears each
     /// removed index. If a matched file fails to read or decode, its sources remain
     /// unchanged and the error is returned alongside updates from other files.
-    pub fn refresh(&mut self) -> FileRefresh {
+    pub fn refresh_sync(&mut self) -> FileRefresh {
         let mut result = FileRefresh::default();
         let mut current = BTreeMap::new();
         for pattern in &self.config.files {
