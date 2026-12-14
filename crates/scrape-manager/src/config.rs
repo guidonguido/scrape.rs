@@ -2988,31 +2988,33 @@ where
     out
 }
 
-/// Expands a validated file pattern treating '*', '?', '[', ']', and '\\'
-/// as glob meta characters, returning a sorted list of matching file paths.
+/// Expands a file pattern in Go `filepath.Glob` order (lexical within each directory).
 pub fn expand_single_dir_glob(pattern: &str) -> Result<Vec<String>, String> {
-    fn has_meta(s: &str) -> bool {
-        // On Windows, escaping is disabled. Instead, '\\' is treated as path separator.
-        s.contains(['*', '?', '[']) || (!cfg!(windows) && s.contains('\\'))
-    }
-    if !has_meta(pattern) {
+    // A Windows drive or UNC prefix is not a component to match.
+    let volume_len = match Path::new(pattern).components().next() {
+        Some(std::path::Component::Prefix(p)) => p.as_os_str().len(),
+        _ => 0,
+    };
+    let tail = &pattern[volume_len..];
+    let Some(meta) = tail.find(|c| matches!(c, '*' | '?' | '[') || (!cfg!(windows) && c == '\\'))
+    else {
         // Check the path itself so a dangling symlink still counts as a match.
         if std::fs::symlink_metadata(pattern).is_ok() {
             return Ok(vec![pattern.to_owned()]);
         }
         return Ok(Vec::new());
-    }
+    };
 
-    // Although config validation restricts '*' to the final component, '?'
-    // and character classes can also match directory names.
-    let mut parts = Path::new(pattern).iter().peekable();
-    let mut prefix = std::path::PathBuf::new();
-    while let Some(part) = parts.next_if(|p| !has_meta(p.to_str().unwrap())) {
-        prefix.push(part);
-    }
+    // Open the literal prefix directly. From the first globbed component on,
+    // even "" and "." must match directory entries (read_dir returns neither).
+    let start = volume_len
+        + tail[..meta]
+            .rfind(std::path::is_separator)
+            .map_or(0, |i| i + 1);
+    let prefix: std::path::PathBuf = Path::new(&pattern[..start]).iter().collect();
     let mut paths = vec![prefix];
-    for part in parts {
-        let matcher = glob_component(part.to_str().unwrap())?;
+    for part in pattern[start..].split(std::path::is_separator) {
+        let matcher = glob_component(part)?;
         let mut next = Vec::new();
         for parent in paths {
             let dir = if parent.as_os_str().is_empty() {
@@ -3024,23 +3026,22 @@ pub fn expand_single_dir_glob(pattern: &str) -> Result<Vec<String>, String> {
             let Ok(entries) = std::fs::read_dir(dir) else {
                 continue;
             };
+            let first = next.len();
             for entry in entries.flatten() {
                 let name = entry.file_name();
                 if name.to_str().is_some_and(|s| matcher.is_match(s)) {
                     next.push(parent.join(name));
                 }
             }
+            next[first..].sort_unstable();
         }
         paths = next;
     }
 
-    // Will contain the final list of matching paths, sorted for deterministic output.
-    let mut matches: Vec<_> = paths
+    Ok(paths
         .iter()
         .map(|p| clean_path(p.to_str().unwrap()))
-        .collect();
-    matches.sort();
-    Ok(matches)
+        .collect())
 }
 
 /// Translate one path component into a regex.
