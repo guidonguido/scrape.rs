@@ -58,6 +58,21 @@ fn group(path: &Path, index: usize, addresses: &[&str]) -> TargetGroup {
 }
 
 #[test]
+fn literal_and_glob_emit_the_same_native_path() {
+    let dir = tempdir().unwrap();
+    let subdir = dir.path().join("sd");
+    fs::create_dir(&subdir).unwrap();
+    let path = subdir.join("targets.yml");
+    fs::write(&path, "- targets: [live]").unwrap();
+
+    let expected = [group(&path, 0, &["live"])];
+    for pattern in ["sd/targets.yml", "sd/*.yml"] {
+        let mut sd = discovery(dir.path(), &[pattern]);
+        assert_eq!(refresh_ok(&mut sd), expected, "{pattern}");
+    }
+}
+
+#[test]
 fn initial_and_unchanged_updates_match_prometheus() {
     // Based on TestInitialUpdate and TestNoopFileUpdate in discovery/file/file_test.go.
     let json = r#"[{"targets":["localhost:9090","example.org:443"],"labels":{"foo":"bar","__meta_filepath":"ignored"}},{"targets":["my.domain"]}]"#;
