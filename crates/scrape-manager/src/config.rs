@@ -31,7 +31,7 @@ use crate::discovery::{
 use crate::http_config::{
     ByteSize, Duration, HTTP_CLIENT_CONFIG_FIELDS, HttpClientConfig, TlsConfig,
     check_allowed_fields, check_http_client_config_fields, clean_path,
-    deserialize_string_or_scalar, join_dir, validate_go_url,
+    deserialize_string_or_scalar, join_dir, split_volume, validate_go_url,
 };
 
 /// Default scrape protocols in preference order when native histograms are disabled.
@@ -341,7 +341,6 @@ impl Config {
                             scfg.job_name
                         ));
                     }
-                    // Format filename with forward slashes matching Go filepath on Unix.
                     let clean_filename = clean_path(&filename);
                     job_names.insert(
                         scfg.job_name.clone(),
@@ -2990,12 +2989,7 @@ where
 
 /// Expands a file pattern in Go `filepath.Glob` order (lexical within each directory).
 pub fn expand_single_dir_glob(pattern: &str) -> Result<Vec<String>, String> {
-    // A Windows drive or UNC prefix is not a component to match.
-    let volume_len = match Path::new(pattern).components().next() {
-        Some(std::path::Component::Prefix(p)) => p.as_os_str().len(),
-        _ => 0,
-    };
-    let tail = &pattern[volume_len..];
+    let (volume, tail) = split_volume(pattern);
     let Some(meta) = tail.find(|c| matches!(c, '*' | '?' | '[') || (!cfg!(windows) && c == '\\'))
     else {
         // Check the path itself so a dangling symlink still counts as a match.
@@ -3007,7 +3001,7 @@ pub fn expand_single_dir_glob(pattern: &str) -> Result<Vec<String>, String> {
 
     // Open the literal prefix directly. From the first globbed component on,
     // even "" and "." must match directory entries (read_dir returns neither).
-    let start = volume_len
+    let start = volume.len()
         + tail[..meta]
             .rfind(std::path::is_separator)
             .map_or(0, |i| i + 1);
