@@ -105,6 +105,59 @@ fn yaml_refresh_parses_only_the_first_document() {
 }
 
 #[test]
+fn yaml_expands_merges_and_stringifies_scalars() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("targets.yml");
+    fs::write(
+        &path,
+        "\
+- &base
+  targets: [null, ~, 'null', '~', 0x10, '0x10']
+  labels: &labels {job: a, empty: ~, 42: true}
+- <<: *base
+  labels: {<<: *labels, job: b}
+",
+    )
+    .unwrap();
+
+    let mut first = group(&path, 0, &["", "", "null", "~", "16", "0x10"]);
+    for (name, value) in [("job", "a"), ("empty", ""), ("42", "true")] {
+        first.labels.insert(name.into(), value.into());
+    }
+    let mut second = first.clone();
+    second.source = format!("{}:1", path.display());
+    second.labels.insert("job".into(), "b".into());
+    assert_eq!(
+        refresh_ok(&mut discovery(dir.path(), &["*.yml"])),
+        [first, second]
+    );
+}
+
+#[test]
+fn yaml_rejects_nil_groups_and_duplicate_labels_atomically() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("targets.yml");
+    let mut sd = discovery(dir.path(), &["*.yml"]);
+    for input in [
+        "- {}\n-\n",
+        "- {}\n- ~",
+        "- {}\n- labels: {job: a, job: b}",
+        "- {}\n- targets: [a]\n  targets: [b]",
+        "- {}\n- <<: [not-a-map]",
+        "- {}\n- labels: {42: a, '42': b}",
+        "- {}\n- targets: [{not: a_scalar}]",
+    ] {
+        fs::write(&path, input).unwrap();
+        let result = sd.refresh_sync();
+        assert!(result.groups.is_empty(), "{input}");
+        assert!(
+            matches!(result.errors.as_slice(), [(_, DiscoveryError::Yaml(_))]),
+            "{input}"
+        );
+    }
+}
+
+#[test]
 fn refresh_replaces_sources_and_clears_only_disappeared_indices() {
     let dir = tempdir().unwrap();
     let a = dir.path().join("sd-a.json");

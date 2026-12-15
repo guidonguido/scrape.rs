@@ -18,6 +18,7 @@ use std::fs;
 
 use regex::Regex;
 use serde::{Deserialize, Serialize};
+use serde_yaml::Value;
 
 use super::{DiscoveryError, TargetGroup, default_refresh_5m};
 use crate::config::expand_single_dir_glob;
@@ -162,16 +163,11 @@ impl FileDiscovery {
 fn read_file(path: &str) -> Result<Vec<TargetGroup>, DiscoveryError> {
     let content = fs::read(path)?;
     // FileSdConfig::validate ensures that a non-JSON match has a YAML suffix.
-    let groups: Option<Vec<TargetGroup>> = if path.ends_with(".json") || path.ends_with(".JSON") {
-        serde_json::from_slice(&content)?
+    let mut groups = if path.ends_with(".json") || path.ends_with(".JSON") {
+        serde_json::from_slice::<Option<Vec<TargetGroup>>>(&content)?.unwrap_or_default()
     } else {
-        match serde_yaml::Deserializer::from_slice(&content).next() {
-            Some(doc) => Option::<Vec<TargetGroup>>::deserialize(doc)
-                .map_err(|e| DiscoveryError::Yaml(e.to_string()))?,
-            None => None,
-        }
+        decode_yaml(&content).map_err(|e| DiscoveryError::Yaml(e.to_string()))?
     };
-    let mut groups = groups.unwrap_or_default();
     for (i, group) in groups.iter_mut().enumerate() {
         group.source = file_source(path, i);
         group
@@ -179,6 +175,47 @@ fn read_file(path: &str) -> Result<Vec<TargetGroup>, DiscoveryError> {
             .insert(FILEPATH_LABEL.to_owned(), path.to_owned());
     }
     Ok(groups)
+}
+
+fn decode_yaml(content: &[u8]) -> Result<Vec<TargetGroup>, serde_yaml::Error> {
+    let Some(first) = serde_yaml::Deserializer::from_slice(content).next() else {
+        return Ok(Vec::new());
+    };
+    let groups = Option::<Vec<Value>>::deserialize(first)?.unwrap_or_default();
+    groups.into_iter().map(decode_yaml_group).collect()
+}
+
+fn decode_yaml_group(mut group: Value) -> Result<TargetGroup, serde_yaml::Error> {
+    if group.is_null() {
+        return Err(serde::de::Error::custom("nil target group item found"));
+    }
+    // Merge before stringifying so that the merge key can be overridden by an explicit key.
+    group.apply_merge()?;
+
+    if let Some(targets) = group.get_mut("targets").and_then(Value::as_sequence_mut) {
+        targets.iter_mut().for_each(stringify_scalar);
+    }
+    if let Some(labels) = group.get_mut("labels").and_then(Value::as_mapping_mut) {
+        for (mut name, mut value) in std::mem::take(labels) {
+            stringify_scalar(&mut name);
+            stringify_scalar(&mut value);
+            if labels.insert(name, value).is_some() {
+                return Err(serde::de::Error::custom("duplicate label name"));
+            }
+        }
+    }
+    serde_yaml::from_value(group)
+}
+
+// Unlike Go, Value retains the parsed number or boolean, not its spelling
+// (e.g. 0x10 becomes "16"). Quoted strings keep their spelling.
+fn stringify_scalar(value: &mut Value) {
+    *value = Value::String(match value {
+        Value::Null => String::new(),
+        Value::Bool(b) => b.to_string(),
+        Value::Number(n) => n.to_string(),
+        _ => return,
+    });
 }
 
 fn file_source(path: &str, index: usize) -> String {
