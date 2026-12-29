@@ -3030,7 +3030,14 @@ pub fn expand_single_dir_glob(pattern: &str) -> Result<Vec<String>, String> {
         + tail[..meta]
             .rfind(std::path::is_separator)
             .map_or(0, |i| i + 1);
-    let prefix: std::path::PathBuf = Path::new(&pattern[..start]).iter().collect();
+    let literal_prefix = &pattern[..start];
+    let prefix: std::path::PathBuf =
+        if literal_prefix == volume && volume.len() == 2 && volume.ends_with(':') {
+            // A bare Windows drive glob is relative to that drive's current directory.
+            format!("{volume}.").into()
+        } else {
+            Path::new(literal_prefix).iter().collect()
+        };
     let mut paths = vec![prefix];
     for part in pattern[start..].split(std::path::is_separator) {
         let matcher = glob_component(part)?;

@@ -60,25 +60,40 @@ fn unix_config_paths_keep_backslashes() {
 #[cfg(windows)]
 #[test]
 fn windows_config_paths_keep_drives_and_shares() {
-    assert_eq!(join_dir(r"C:\tmp", "targets.yml"), r"C:\tmp\targets.yml");
-    assert_eq!(
-        join_dir(r"C:\tmp", "D:/sd/./targets.yml"),
-        "D:/sd/./targets.yml"
-    );
-    assert_eq!(join_dir("C:", "sd/targets.yml"), r"C:sd\targets.yml");
-    assert_eq!(clean_path(r"C:\tmp/..\../sd"), r"C:\sd");
-    assert_eq!(
-        join_dir(r"C:\tmp\", r"\sd\targets.yml"),
-        r"C:\tmp\sd\targets.yml"
-    );
-    assert_eq!(clean_path(r"//host/share/../sd"), r"\\host\share\sd");
-    assert_eq!(clean_path("//host"), r"\\host");
-    assert_eq!(
-        clean_path(r"\??\UNC\host\share\..\sd"),
-        r"\??\UNC\host\share\sd"
-    );
-    assert_eq!(clean_path("a/../c:/sd"), r".\c:\sd");
-    assert_eq!(clean_path("/a/../??/sd"), r"\.\??\sd");
+    for (dir, path, expected) in [
+        (r"C:\tmp", "targets.yml", r"C:\tmp\targets.yml"),
+        (r"C:\tmp", "D:/sd/./targets.yml", "D:/sd/./targets.yml"),
+        (r"C:\tmp", r"\??\C:\targets.yml", r"\??\C:\targets.yml"),
+        (r"C:\tmp", r"\\host", r"\\host"),
+        ("C:", "sd/targets.yml", r"C:sd\targets.yml"),
+        (".", "C:", r".\C:"),
+        (r"C:\tmp\", r"\sd\targets.yml", r"C:\tmp\sd\targets.yml"),
+        (r"\", r"\a\b", r"\a\b"),
+        (r"\", r"??\sd", r"\.\??\sd"),
+        ("/", "??", r"\.\??"),
+    ] {
+        assert_eq!(join_dir(dir, path), expected, "join_dir({dir:?}, {path:?})");
+    }
+
+    for (path, expected) in [
+        ("C:", "C:."),
+        (r"C:\tmp/..\../sd", r"C:\sd"),
+        (r"//host/share/../sd", r"\\host\share\sd"),
+        ("//host", r"\\host"),
+        (r"\\i\..\c$", r"\c$"),
+        (r"\??\UNC\host\share\..\sd", r"\??\UNC\host\share\sd"),
+        (r"\\.\uNc\host\share\..\sd", r"\\.\uNc\host\share\sd"),
+        (r"\\?\C:/a/../b", r"\\?\C:\b"),
+        (r"\??\C:\a\..\b", r"\??\C:\b"),
+        (r"/??/C:/a/../b", r"\??\C:\b"),
+        (r"\??\C:", r"\??\C:."),
+        (r"/??/C:", r"/??/C:."),
+        ("foo:bar", "foo:bar"),
+        ("a/../c:/sd", r".\c:\sd"),
+        ("/a/../??/sd", r"\.\??\sd"),
+    ] {
+        assert_eq!(clean_path(path), expected, "clean_path({path:?})");
+    }
 }
 
 struct TempDir(PathBuf);

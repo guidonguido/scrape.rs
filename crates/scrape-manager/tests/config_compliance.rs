@@ -657,6 +657,25 @@ fn glob_matches_raw_components_in_directory_order() {
     assert_eq!(expand("a//./*.json"), [expected[0].clone()]);
 }
 
+#[cfg(windows)]
+#[test]
+fn glob_opens_drive_relative_prefix() {
+    use std::path::{Component, Prefix};
+
+    let cwd = std::env::current_dir().unwrap();
+    let Some(Component::Prefix(prefix)) = cwd.components().next() else {
+        return;
+    };
+    let drive = match prefix.kind() {
+        Prefix::Disk(drive) | Prefix::VerbatimDisk(drive) => char::from(drive),
+        _ => return, // A UNC working directory has no drive letter.
+    };
+    assert_eq!(
+        expand_single_dir_glob(&format!("{drive}:Cargo.t*")).unwrap(),
+        [format!("{drive}:Cargo.toml")],
+    );
+}
+
 #[test]
 fn glob_character_classes_and_missing_directories() {
     let dir = tempfile::tempdir().unwrap();
