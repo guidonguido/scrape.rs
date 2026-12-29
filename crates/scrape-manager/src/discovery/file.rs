@@ -193,8 +193,7 @@ fn decode_yaml_group(mut group: Value) -> Result<TargetGroup, serde_yaml::Error>
     if group.is_null() {
         return Err(serde::de::Error::custom("nil target group item found"));
     }
-    // Merge before stringifying so that the merge key can be overridden by an explicit key.
-    group.apply_merge()?;
+    apply_yaml_merges(&mut group, 0)?;
 
     if let Some(targets) = group.get_mut("targets").and_then(Value::as_sequence_mut) {
         targets.iter_mut().for_each(stringify_scalar);
@@ -209,6 +208,36 @@ fn decode_yaml_group(mut group: Value) -> Result<TargetGroup, serde_yaml::Error>
         }
     }
     serde_yaml::from_value(group)
+}
+
+fn apply_yaml_merges(value: &mut Value, depth: usize) -> Result<(), serde_yaml::Error> {
+    // Use the same nesting limit as the YAML deserializer.
+    const MAX_DEPTH: usize = 128;
+    if depth >= MAX_DEPTH {
+        return Err(serde::de::Error::custom(
+            "YAML merge nesting limit exceeded",
+        ));
+    }
+
+    match value {
+        Value::Mapping(mapping) => {
+            // Expand merge sources before apply_merge copies their entries into this map.
+            for child in mapping.values_mut() {
+                apply_yaml_merges(child, depth + 1)?;
+            }
+            if mapping.contains_key("<<") {
+                value.apply_merge()?;
+            }
+        }
+        Value::Sequence(sequence) => {
+            for child in sequence {
+                apply_yaml_merges(child, depth + 1)?;
+            }
+        }
+        Value::Tagged(tagged) => apply_yaml_merges(&mut tagged.value, depth + 1)?,
+        _ => {}
+    }
+    Ok(())
 }
 
 // Unlike Go, Value retains the parsed number or boolean, not its spelling

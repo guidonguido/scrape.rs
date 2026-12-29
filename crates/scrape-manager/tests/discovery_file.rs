@@ -120,7 +120,7 @@ fn yaml_refresh_parses_only_the_first_document() {
 }
 
 #[test]
-fn yaml_expands_merges_and_stringifies_scalars() {
+fn yaml_expands_chained_merges_and_stringifies_scalars() {
     let dir = tempdir().unwrap();
     let path = dir.path().join("targets.yml");
     fs::write(
@@ -129,8 +129,10 @@ fn yaml_expands_merges_and_stringifies_scalars() {
 - &base
   targets: [null, ~, 'null', '~', 0x10, '0x10']
   labels: &labels {job: a, empty: ~, 42: true}
-- <<: *base
+- &service
+  <<: [*base]
   labels: {<<: *labels, job: b}
+- <<: *service
 ",
     )
     .unwrap();
@@ -142,9 +144,11 @@ fn yaml_expands_merges_and_stringifies_scalars() {
     let mut second = first.clone();
     second.source = format!("{}:1", path.display());
     second.labels.insert("job".into(), "b".into());
+    let mut third = second.clone();
+    third.source = format!("{}:2", path.display());
     assert_eq!(
         refresh_ok(&mut discovery(dir.path(), &["*.yml"])),
-        [first, second]
+        [first, second, third]
     );
 }
 
