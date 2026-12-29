@@ -93,7 +93,31 @@ fn initial_and_unchanged_updates_match_prometheus() {
         assert_eq!(refresh_ok(&mut sd), expected);
         assert_eq!(refresh_ok(&mut sd), expected);
     }
-    assert!(FileDiscovery::new(FileSdConfig::default()).is_err());
+}
+
+#[test]
+fn file_discovery_validates_file_patterns() {
+    let cases: &[&[&str]] = &[&[], &["targets.txt"], &["*/targets.json"]];
+    for &files in cases {
+        let config = FileSdConfig {
+            files: files.iter().map(|path| (*path).to_owned()).collect(),
+            ..FileSdConfig::default()
+        };
+        assert!(
+            matches!(
+                FileDiscovery::new(config),
+                Err(DiscoveryError::InvalidConfig(_))
+            ),
+            "{files:?}"
+        );
+    }
+
+    // Go's patFileSDName allows more than one '*' in the final path component.
+    FileDiscovery::new(FileSdConfig {
+        files: vec!["a*b*.json".to_owned()],
+        ..FileSdConfig::default()
+    })
+    .expect("multiple stars in the final path component are valid");
 }
 
 #[test]

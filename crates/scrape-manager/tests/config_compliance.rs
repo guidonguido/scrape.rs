@@ -657,6 +657,12 @@ fn glob_matches_raw_components_in_directory_order() {
     assert_eq!(expand("a//./*.json"), [expected[0].clone()]);
 }
 
+#[test]
+fn glob_without_directory_matches_the_working_directory() {
+    // Cargo runs integration tests from the package root.
+    assert_eq!(expand_single_dir_glob("Cargo.t*").unwrap(), ["Cargo.toml"]);
+}
+
 #[cfg(windows)]
 #[test]
 fn glob_opens_drive_relative_prefix() {
@@ -693,7 +699,7 @@ fn glob_character_classes_and_missing_directories() {
 
     check("[z-a]", &[]);
     check("[^z-a]", &["-", "]", "a", "z"]);
-    for pattern in ["[]", "[a-]"] {
+    for pattern in ["[]", "[a-]", "[-]"] {
         assert_eq!(
             expand(pattern).unwrap_err(),
             "syntax error in pattern",
@@ -707,7 +713,16 @@ fn glob_character_classes_and_missing_directories() {
         assert_eq!(expand(r"trailing\").unwrap_err(), "syntax error in pattern");
     }
 
-    std::fs::create_dir(dir.path().join("rack1")).unwrap();
+    // A non-directory match must not stop the scan before it reaches rack1.
+    std::fs::write(dir.path().join("rack0"), "").unwrap();
+    let rack = dir.path().join("rack1");
+    std::fs::create_dir(&rack).unwrap();
+    let targets = rack.join("targets.json");
+    std::fs::write(&targets, "[]").unwrap();
+    assert_eq!(
+        expand("rack?/*.json").unwrap(),
+        [targets.display().to_string()]
+    );
     check("missing/*.json", &[]);
     check("rack?/missing/*.json", &[]);
 }
