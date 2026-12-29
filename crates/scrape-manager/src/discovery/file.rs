@@ -20,7 +20,7 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_yaml::Value;
 
-use super::{DiscoveryError, TargetGroup, default_refresh_5m};
+use super::{Discoverer, DiscoveryError, RefreshFuture, TargetGroup, default_refresh_5m};
 use crate::config::expand_single_dir_glob;
 use crate::http_config::{Duration, join_dir};
 
@@ -161,6 +161,32 @@ impl FileDiscovery {
         }
         self.last_refresh = current;
         result
+    }
+}
+
+impl Discoverer for FileDiscovery {
+    fn refresh(&mut self) -> RefreshFuture<'_> {
+        Box::pin(async move {
+            // The worker may finish after cancellation; only advance the live state
+            // when returning the updates it produced.
+            let mut snapshot = Self {
+                config: self.config.clone(),
+                last_refresh: self.last_refresh.clone(),
+            };
+            let (result, last_refresh) = tokio::task::spawn_blocking(move || {
+                let result = snapshot.refresh_sync();
+                (result, snapshot.last_refresh)
+            })
+            .await
+            .map_err(std::io::Error::other)?;
+            if result.groups.is_empty()
+                && let Some((_, err)) = result.errors.into_iter().next()
+            {
+                return Err(err);
+            }
+            self.last_refresh = last_refresh;
+            Ok(result.groups)
+        })
     }
 }
 
