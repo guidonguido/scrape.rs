@@ -173,6 +173,27 @@ fn yaml_rejects_nil_groups_and_duplicate_labels_atomically() {
 }
 
 #[test]
+fn overlapping_patterns_process_each_path_once_per_refresh() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("targets.json");
+    let mut sd = discovery(dir.path(), &["targets.json", "*.json"]);
+
+    fs::write(&path, r#"[{"targets":["live"]}]"#).unwrap();
+    assert_eq!(refresh_ok(&mut sd), [group(&path, 0, &["live"])]);
+
+    fs::write(&path, "[").unwrap();
+    let failed = sd.refresh_sync();
+    assert!(failed.groups.is_empty());
+    assert!(matches!(failed.errors.as_slice(),
+        [(name, DiscoveryError::Json(_))] if Path::new(name) == path
+    ));
+
+    fs::remove_file(&path).unwrap();
+    assert_eq!(refresh_ok(&mut sd), [removed(&path, 0)]);
+    assert!(refresh_ok(&mut sd).is_empty());
+}
+
+#[test]
 fn refresh_replaces_sources_and_clears_only_disappeared_indices() {
     let dir = tempdir().unwrap();
     let a = dir.path().join("sd-a.json");

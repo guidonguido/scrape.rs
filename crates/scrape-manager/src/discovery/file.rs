@@ -114,6 +114,7 @@ impl FileDiscovery {
 
     /// Performs one blocking filesystem scan.
     ///
+    /// Each matched path is read once, even if several patterns match it.
     /// Each successfully decoded file emits all its groups, including unchanged ones.
     /// If a file has fewer groups or no longer matches, a source-only group clears each
     /// removed index. If a matched file fails to read or decode, its sources remain
@@ -132,6 +133,9 @@ impl FileDiscovery {
                 }
             };
             for path in paths {
+                if current.contains_key(&path) {
+                    continue;
+                }
                 let count = match read_file(&path) {
                     Ok(groups) => {
                         let count = groups.len();
