@@ -238,6 +238,25 @@ fn refresh_replaces_sources_and_clears_only_disappeared_indices() {
 }
 
 #[test]
+fn json_null_target_and_label_values_become_empty_strings() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("targets.json");
+    fs::write(
+        &path,
+        r#"[{"targets":[null,"live","null"],"labels":{"empty":null,"literal":"null"}}]"#,
+    )
+    .unwrap();
+
+    let mut expected = group(&path, 0, &["", "live", "null"]);
+    expected.labels.insert("empty".into(), String::new());
+    expected.labels.insert("literal".into(), "null".into());
+    assert_eq!(
+        refresh_ok(&mut discovery(dir.path(), &["*.json"])),
+        [expected]
+    );
+}
+
+#[test]
 fn bad_inventories_are_atomic_and_do_not_block_other_files() {
     // TestInvalidFile and TestUpdateFileWithPartialWrites, driven by explicit scans, not sleeps.
     let cases: &[(&str, &[&str])] = &[
@@ -248,6 +267,10 @@ fn bad_inventories_are_atomic_and_do_not_block_other_files() {
                 "[",
                 "{}",
                 r#"[{"targets":["partial"]},null]"#,
+                r#"[{"targets":["partial"]},{"targets":[1]}]"#,
+                r#"[{"targets":["partial"]},{"labels":{"job":false}}]"#,
+                r#"[{"targets":["partial"]},{"labels":{"":null}}]"#,
+                r#"[{"targets":["partial"]},{"target":[null]}]"#,
                 "- targets: [yaml-only]",
             ],
         ),
@@ -262,6 +285,7 @@ fn bad_inventories_are_atomic_and_do_not_block_other_files() {
         ),
     ];
     for &(name, invalid) in cases {
+        let is_json = name.ends_with(".json");
         let dir = tempdir().unwrap();
         let healthy = dir.path().join("healthy.yaml");
         let path = dir.path().join(name);
@@ -281,7 +305,15 @@ fn bad_inventories_are_atomic_and_do_not_block_other_files() {
                 "{name}: {input}"
             );
             assert_eq!(result.errors.len(), 1, "{name}: {input}");
-            assert_eq!(Path::new(&result.errors[0].0), path);
+            let (failed_path, error) = &result.errors[0];
+            assert_eq!(Path::new(failed_path), path);
+            assert!(
+                matches!(
+                    (is_json, error),
+                    (true, DiscoveryError::Json(_)) | (false, DiscoveryError::Yaml(_))
+                ),
+                "{name}: {input}: unexpected error {error:?}"
+            );
         }
         // Repair with one group: index 1 was remembered throughout all the failed reads.
         fs::write(&path, r#"[{"targets":["fixed"]}]"#).unwrap();
@@ -294,7 +326,7 @@ fn bad_inventories_are_atomic_and_do_not_block_other_files() {
             ]
         );
         // A top-level null (and an empty YAML document) decodes as a nil list in Go.
-        fs::write(&path, if name.ends_with(".json") { "null" } else { "" }).unwrap();
+        fs::write(&path, if is_json { "null" } else { "" }).unwrap();
         assert_eq!(
             refresh_ok(&mut sd),
             [group(&healthy, 0, &["live"]), removed(&path, 0)]

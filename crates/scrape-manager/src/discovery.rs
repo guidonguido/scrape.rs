@@ -128,21 +128,26 @@ where
     D: Deserializer<'de>,
 {
     let labels = Option::<LabelSet>::deserialize(deserializer)?.unwrap_or_default();
-    for (name, val) in &labels {
+    validate_label_set(&labels).map_err(serde::de::Error::custom)?;
+    Ok(labels)
+}
+
+fn validate_label_set(labels: &LabelSet) -> Result<(), String> {
+    for (name, val) in labels {
         if !is_valid_label_name(name, ValidationScheme::Utf8) {
-            return Err(serde::de::Error::custom(format!(
+            return Err(format!(
                 "{} is not a valid label name",
                 format_go_quoted(name)
-            )));
+            ));
         }
         if !is_valid_label_value(val) {
-            return Err(serde::de::Error::custom(format!(
+            return Err(format!(
                 "{} is not a valid label value",
                 format_go_quoted(val)
-            )));
+            ));
         }
     }
-    Ok(labels)
+    Ok(())
 }
 
 /// Static target group configuration matching Prometheus `static_configs` entries.
@@ -209,7 +214,7 @@ impl StaticConfig {
 ///
 /// When serialized or deserialized directly with Serde, `TargetGroup` uses the same
 /// `{ "targets": ["host:port", ...], "labels": { ... } }` wire format as Prometheus's
-/// `targetgroup.Group`.
+/// `targetgroup.Group`. Null target entries and null label values deserialize as empty strings.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TargetGroup {
     /// Discovered target label sets (each containing at least [`ADDRESS_LABEL`]).
@@ -254,17 +259,24 @@ impl<'de> Deserialize<'de> for TargetGroup {
         #[serde(rename = "TargetGroup", deny_unknown_fields)]
         struct TargetGroupWire {
             #[serde(default, deserialize_with = "deserialize_null_default")]
-            targets: Vec<String>,
-            #[serde(default, deserialize_with = "deserialize_label_set")]
-            labels: LabelSet,
+            targets: Vec<Option<String>>,
+            #[serde(default, deserialize_with = "deserialize_null_default")]
+            labels: BTreeMap<String, Option<String>>,
         }
 
         let raw = TargetGroupWire::deserialize(deserializer)?;
-        Ok(StaticConfig {
-            targets: raw.targets,
-            labels: raw.labels,
-        }
-        .into_target_group(String::new()))
+        let targets = raw
+            .targets
+            .into_iter()
+            .map(Option::unwrap_or_default)
+            .collect();
+        let labels = raw
+            .labels
+            .into_iter()
+            .map(|(name, value)| (name, value.unwrap_or_default()))
+            .collect();
+        validate_label_set(&labels).map_err(serde::de::Error::custom)?;
+        Ok(StaticConfig { targets, labels }.into_target_group(String::new()))
     }
 }
 
