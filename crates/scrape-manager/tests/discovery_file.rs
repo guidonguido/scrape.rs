@@ -474,3 +474,27 @@ fn dangling_literal_symlink_still_matches() {
     fs::remove_file(&link).unwrap();
     assert_eq!(refresh_ok(&mut sd), [removed(&link, 0)]);
 }
+
+#[tokio::test]
+async fn discoverer_returns_removals_during_partial_failure() {
+    use prometheus_scrape_manager::discovery::Discoverer;
+
+    let dir = tempdir().unwrap();
+    let broken = dir.path().join("broken.json");
+    let healthy = dir.path().join("healthy.json");
+    fs::write(&broken, r#"[{"targets":["a"]}]"#).unwrap();
+    fs::write(&healthy, r#"[{"targets":["b"]}]"#).unwrap();
+    let mut sd = discovery(dir.path(), &["*.json"]);
+    assert_eq!(
+        sd.refresh().await.unwrap(),
+        [group(&broken, 0, &["a"]), group(&healthy, 0, &["b"])]
+    );
+
+    fs::write(&broken, "[").unwrap();
+    fs::remove_file(&healthy).unwrap();
+    assert_eq!(sd.refresh().await.unwrap(), [removed(&healthy, 0)]);
+    assert!(matches!(sd.refresh().await, Err(DiscoveryError::Json(_))));
+
+    fs::remove_file(&broken).unwrap();
+    assert_eq!(sd.refresh().await.unwrap(), [removed(&broken, 0)]);
+}
