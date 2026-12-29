@@ -294,6 +294,9 @@ fn bad_inventories_are_atomic_and_do_not_block_other_files() {
                 "",
                 "[",
                 "{}",
+                "[[]]",
+                r#"[[["new"]]]"#,
+                r#"[{"targets":["partial"]},[]]"#,
                 r#"[{"targets":["partial"]},null]"#,
                 r#"[{"targets":["partial"]},{"targets":[1]}]"#,
                 r#"[{"targets":["partial"]},{"labels":{"job":false}}]"#,
@@ -342,6 +345,12 @@ fn bad_inventories_are_atomic_and_do_not_block_other_files() {
                 ),
                 "{name}: {input}: unexpected error {error:?}"
             );
+            if *input == "[[]]" {
+                assert!(
+                    error.to_string().contains("a target group object"),
+                    "{error}"
+                );
+            }
         }
         // Repair with one group: index 1 was remembered throughout all the failed reads.
         fs::write(&path, r#"[{"targets":["fixed"]}]"#).unwrap();

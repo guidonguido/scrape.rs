@@ -14,10 +14,12 @@
 //! Prometheus-compatible file service discovery (`file_sd_configs`).
 
 use std::collections::BTreeMap;
+use std::fmt;
 use std::fs;
 
 use regex::Regex;
-use serde::{Deserialize, Serialize};
+use serde::de::{MapAccess, Visitor, value::MapAccessDeserializer};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_yaml::Value;
 
 use super::{Discoverer, DiscoveryError, RefreshFuture, TargetGroup, default_refresh_5m};
@@ -194,7 +196,11 @@ fn read_file(path: &str) -> Result<Vec<TargetGroup>, DiscoveryError> {
     let content = fs::read(path)?;
     // FileSdConfig::validate ensures that a non-JSON match has a YAML suffix.
     let mut groups = if path.ends_with(".json") || path.ends_with(".JSON") {
-        serde_json::from_slice::<Option<Vec<TargetGroup>>>(&content)?.unwrap_or_default()
+        serde_json::from_slice::<Option<Vec<JsonGroup>>>(&content)?
+            .unwrap_or_default()
+            .into_iter()
+            .map(|group| group.0)
+            .collect()
     } else {
         decode_yaml(&content).map_err(|e| DiscoveryError::Yaml(e.to_string()))?
     };
@@ -205,6 +211,30 @@ fn read_file(path: &str) -> Result<Vec<TargetGroup>, DiscoveryError> {
             .insert(FILEPATH_LABEL.to_owned(), path.to_owned());
     }
     Ok(groups)
+}
+
+// Serde also accepts positional arrays for structs. Require an object here so
+// `[[]]` cannot turn a malformed inventory into a target removal.
+struct JsonGroup(TargetGroup);
+
+impl<'de> Deserialize<'de> for JsonGroup {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct GroupVisitor;
+
+        impl<'de> Visitor<'de> for GroupVisitor {
+            type Value = JsonGroup;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("a target group object")
+            }
+
+            fn visit_map<M: MapAccess<'de>>(self, map: M) -> Result<JsonGroup, M::Error> {
+                TargetGroup::deserialize(MapAccessDeserializer::new(map)).map(JsonGroup)
+            }
+        }
+
+        deserializer.deserialize_map(GroupVisitor)
+    }
 }
 
 fn decode_yaml(content: &[u8]) -> Result<Vec<TargetGroup>, serde_yaml::Error> {
